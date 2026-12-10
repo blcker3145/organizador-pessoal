@@ -187,8 +187,9 @@ function MonthGrid({ habits, month, onOpen }: { habits: Habit[]; month: string; 
   const state = useApp();
   const days = monthDays(month);
   return (
-    <div className="table-wrap">
-      <div className="hab-grid" style={{ gridTemplateColumns: `160px repeat(${days.length}, 22px) 50px`, gap: "6px 3px", minWidth: 160 + days.length * 25 + 60 }}>
+    <div className="table-wrap hab-month">
+      {/* as colunas encolhem para o mês inteiro caber na largura, sem barra de rolagem */}
+      <div className="hab-grid month" style={{ gridTemplateColumns: `minmax(100px, 160px) repeat(${days.length}, minmax(16px, 1fr)) 48px`, gap: "6px 3px" }}>
         <span />
         {days.map((d) => (
           <span key={d} className="muted num" style={{ fontSize: 10.5, textAlign: "center", fontWeight: d === today() ? 700 : 400 }}>
