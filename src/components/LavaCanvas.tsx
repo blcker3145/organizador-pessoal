@@ -63,14 +63,15 @@ float smin(float a, float b, float k) {
 }
 
 float scene(vec2 p) {
-  float amp = 1.0 + uEnergy * 1.8;
-  float wob = sin(p.x * 0.011 + uTime * 0.7) * 7.0 + sin(p.x * 0.026 - uTime * 1.1) * 3.5;
+  float amp = 1.0 + uEnergy * 0.8;
+  // superfície quase lisa: só uma onda longa e baixa
+  float wob = sin(p.x * 0.008 + uTime * 0.45) * 3.0 + sin(p.x * 0.019 - uTime * 0.7) * 1.2;
   float d = p.y - (uSurface + wob * amp);
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= uCount) break;
     vec3 b = uBlobs[i];
     if (b.z < 0.5) continue;
-    d = smin(d, length(p - b.xy) - b.z, 52.0);
+    d = smin(d, length(p - b.xy) - b.z, 30.0);
   }
   return d;
 }
@@ -100,7 +101,7 @@ void main() {
   vec3 L = normalize(vec3(-0.45, 0.65, 0.72));
   float diff = clamp(dot(n, L), 0.0, 1.0);
   vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-  float spec = pow(clamp(dot(n, H), 0.0, 1.0), 80.0);
+  float spec = pow(clamp(dot(n, H), 0.0, 1.0), 80.0) * 0.6;
   float spec2 = pow(clamp(dot(n, normalize(vec3(0.5, -0.3, 1.0))), 0.0, 1.0), 18.0);
   float fres = pow(1.0 - n.z, 2.0);
 
@@ -109,7 +110,7 @@ void main() {
   float gy = clamp(uv.y / top + gn.y * (1.0 - hgt) * 0.08 + diff * 0.12 - 0.04, 0.0, 1.0);
   vec3 tint = grad3(gy);
   // lo-fi: arco-íris que gira devagar
-  vec3 rgb = hsv(fract(uv.y * 0.55 + uv.x * 0.25 + uTime * 0.045), 0.72, 0.35 + 0.65 * gy);
+  vec3 rgb = hsv(fract(uv.y * 0.55 + uv.x * 0.25 + uTime * 0.03), 0.5, 0.3 + 0.55 * gy);
   tint = mix(tint, rgb, uMat.y);
   // playlist: película iridescente, como bolha de sabão
   vec3 iri = 0.55 + 0.45 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + fres * 1.4 + uv.y * 0.5 + uTime * 0.03));
@@ -117,7 +118,7 @@ void main() {
 
   // fundo preto com um clarão da cor da lava vindo de baixo
   vec3 bg = uC2 * (0.1 * (1.0 - uv.y)) + uC3 * 0.02;
-  float glow = exp(-max(d, 0.0) / 36.0) * (0.14 + uEnergy * 0.08);
+  float glow = exp(-max(d, 0.0) / 30.0) * (0.08 + uEnergy * 0.04);
   bg += mix(uC2, uC3, 0.35) * glow;
 
   // corpo: meio translúcido no centro, mais denso nas bordas (vidro)
@@ -133,7 +134,8 @@ void main() {
   inner *= mix(1.05, 0.92, uv.y);
 
   float inside = 1.0 - smoothstep(-1.2, 1.2, d);
-  vec3 col = mix(bg, clamp(inner, 0.0, 1.0), inside);
+  // lava mais discreta: um pouco mais escura que o brilho total
+  vec3 col = mix(bg, clamp(inner, 0.0, 1.0) * 0.82, inside);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -237,9 +239,10 @@ function LavaGL({ fill, calm, hostRef, palette = "none", onFail }: LavaProps & {
 
     const makeBlobs = () => {
       const unit = Math.min(w, h) / 820;
-      const count = Math.max(6, Math.min(11, Math.round(w / 120)));
+      const count = Math.max(4, Math.min(7, Math.round(w / 190)));
       blobs = Array.from({ length: count }, (_, i) => {
-        const base = (34 + Math.random() * 46) * Math.max(0.6, unit);
+        // tamanhos parecidos entre si: bolhas regulares, sem gigantes
+        const base = (24 + Math.random() * 8) * Math.max(0.7, unit);
         return {
           x: ((i + 0.5) / count) * w + (Math.random() - 0.5) * 40,
           y: Math.random() * h * 0.85,
@@ -279,8 +282,8 @@ function LavaGL({ fill, calm, hostRef, palette = "none", onFail }: LavaProps & {
         energy = Math.min(1, energy + speed * 0.06);
         if (t - mouse.lastTrail > 40 && mouse.r > 6) {
           mouse.lastTrail = t;
-          trail.push({ x, y, r: mouse.r * 0.72 });
-          if (trail.length > 7) trail.shift();
+          trail.push({ x, y, r: mouse.r * 0.6 });
+          if (trail.length > 4) trail.shift();
         }
       }
       mouse.x = x;
@@ -294,7 +297,7 @@ function LavaGL({ fill, calm, hostRef, palette = "none", onFail }: LavaProps & {
 
     const simulate = (dt: number, t: number) => {
       const running = !calmRef.current;
-      const pace = (running ? 1 : 0.45) * (1 + energy * 2.2) * (reduced ? 0.2 : 1);
+      const pace = (running ? 0.6 : 0.3) * (1 + energy * 1.2) * (reduced ? 0.2 : 1);
       const target = fillRef.current;
       shown += (target - shown) * (Math.abs(target - shown) > 0.02 ? Math.min(1, dt * 3) : 1);
       energy = Math.max(0, energy - dt * 0.35);
@@ -302,7 +305,7 @@ function LavaGL({ fill, calm, hostRef, palette = "none", onFail }: LavaProps & {
 
       // bolha do mouse: cresce enquanto ele se move, some parado
       const moving = mouse.active && t - mouse.last < 160;
-      mouse.r += ((moving ? 30 : 0) - mouse.r) * Math.min(1, dt * (moving ? 10 : 3));
+      mouse.r += ((moving ? 18 : 0) - mouse.r) * Math.min(1, dt * (moving ? 10 : 3));
       for (let i = trail.length - 1; i >= 0; i--) {
         trail[i].r -= dt * 55;
         if (trail[i].r <= 1) trail.splice(i, 1);
@@ -320,22 +323,22 @@ function LavaGL({ fill, calm, hostRef, palette = "none", onFail }: LavaProps & {
           const dx = b.x - mouse.x;
           const dy = b.y - mouse.y;
           const dist = Math.hypot(dx, dy) || 1;
-          const reach = b.r + 110;
+          const reach = b.r + 80;
           if (dist < reach) {
-            const f = (1 - dist / reach) * 900 * (0.4 + energy);
+            const f = (1 - dist / reach) * 420 * (0.4 + energy);
             ax += (dx / dist) * f;
             ay += (dy / dist) * f;
           }
         }
         b.vx = (b.vx + ax * dt * pace) * Math.pow(0.35, dt);
         b.vy = (b.vy + ay * dt * pace) * Math.pow(0.5, dt);
-        const vmax = 55 * pace + 40;
+        const vmax = 35 * pace + 20;
         b.vy = Math.max(-vmax, Math.min(vmax, b.vy));
         b.vx = Math.max(-vmax, Math.min(vmax, b.vx));
         b.x += b.vx * dt * pace;
         b.y += b.vy * dt * pace;
         // pulsa de leve
-        b.r = b.base * (1 + Math.sin(t * 0.0009 + b.phase) * 0.08);
+        b.r = b.base * (1 + Math.sin(t * 0.0007 + b.phase) * 0.025);
         // limites
         if (b.x < b.r) (b.x = b.r), (b.vx = Math.abs(b.vx));
         if (b.x > w - b.r) (b.x = w - b.r), (b.vx = -Math.abs(b.vx));
