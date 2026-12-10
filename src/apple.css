@@ -171,9 +171,11 @@ body {
 .hab-cell { width: 34px; height: 34px; border-radius: 10px; font-size: 11px; }
 /* mês: os quadrados acompanham a largura da coluna; no celular ainda dá para arrastar, sem barra aparente.
    O respiro em volta evita cortar o contorno azul do dia de hoje. */
-.hab-grid.month .hab-cell.sm { width: 100%; max-width: 28px; height: auto; aspect-ratio: 1; border-radius: 6px; }
+.hab-grid.month .hab-cell.sm { width: 100%; max-width: 28px; height: auto; aspect-ratio: 1; border-radius: 28%; }
 .hab-month { scrollbar-width: none; padding: 4px 2px; }
 .hab-month::-webkit-scrollbar { display: none; }
+/* no celular os quadrados ficam maiores, para acertar com o dedo */
+@media (max-width: 800px) { .hab-grid.month { --hab-min: 22px; } }
 .settings-section { margin-bottom: 44px; }
 .settings-section h2 { font-family: var(--font-display); font-size: 22px; letter-spacing: -0.025em; margin-bottom: 6px; }
 .list-edit > div { padding: 10px 12px; }
