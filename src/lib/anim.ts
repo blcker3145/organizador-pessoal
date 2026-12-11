@@ -30,24 +30,25 @@ export function revealPage(root: HTMLElement | null) {
   gsap.killTweensOf(blocks);
   gsap.fromTo(
     blocks,
-    { y: 14, opacity: 0 },
-    { y: 0, opacity: 1, duration: 0.5, stagger: 0.035, clearProps: "transform,opacity" },
+    { y: 10, opacity: 0 },
+    // curto de propósito: a página tem de parecer pronta na hora
+    { y: 0, opacity: 1, duration: 0.3, stagger: 0.018, clearProps: "transform,opacity" },
   );
 }
 
 /** Janela que abre: sobe um pouco e cresce de leve. */
 export function popIn(panel: HTMLElement | null, backdrop?: HTMLElement | null) {
   if (off()) return;
-  if (backdrop) gsap.fromTo(backdrop, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: "power1.out", clearProps: "opacity" });
-  if (panel) gsap.fromTo(panel, { y: 16, scale: 0.965, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.42, ease: "back.out(1.25)", clearProps: "transform,opacity" });
+  if (backdrop) gsap.fromTo(backdrop, { opacity: 0 }, { opacity: 1, duration: 0.16, ease: "power1.out", clearProps: "opacity" });
+  if (panel) gsap.fromTo(panel, { y: 16, scale: 0.965, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.28, ease: "back.out(1.2)", clearProps: "transform,opacity" });
 }
 
 /** Janela que fecha: desce e some; chama done no fim. */
 export function popOut(panel: HTMLElement | null, backdrop: HTMLElement | null, done: () => void) {
   if (off() || !panel) return done();
-  gsap.to(panel, { y: 10, scale: 0.97, opacity: 0, duration: 0.2, ease: "power2.in" });
-  if (backdrop) gsap.to(backdrop, { opacity: 0, duration: 0.2, ease: "power1.in" });
-  gsap.delayedCall(0.2, done);
+  gsap.to(panel, { y: 8, scale: 0.98, opacity: 0, duration: 0.13, ease: "power2.in" });
+  if (backdrop) gsap.to(backdrop, { opacity: 0, duration: 0.13, ease: "power1.in" });
+  gsap.delayedCall(0.13, done);
 }
 
 /**

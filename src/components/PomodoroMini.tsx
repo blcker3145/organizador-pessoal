@@ -2,7 +2,7 @@ import { Maximize2, Pause, PictureInPicture2, Play, RotateCcw, SkipForward, Volu
 import { useEffect, useRef, useState } from "react";
 import { openPipTimer } from "../lib/pipTimer";
 import { formatClock, MODE_LABEL, reset, setVolume, skip, timeLeft, toggle, useNow, useTimer } from "../lib/pomodoro";
-import { useApp } from "../lib/store";
+import { useAppSelect } from "../lib/store";
 import { navigate, ui, useRoute } from "../lib/ui";
 import { cx } from "../lib/util";
 import { NeuronLogo } from "./Logo";
@@ -60,7 +60,7 @@ export function PomodoroMini() {
 
 /** Botão de volume: clique abre o controle deslizante; clique no ícone dentro dele silencia. */
 function MiniVolume() {
-  const { volume, sound } = useApp().pomodoroPrefs;
+  const { volume, sound } = useAppSelect((s) => s.pomodoroPrefs);
   const [open, setOpen] = useState(false);
   const lastRef = useRef(volume || 0.6);
   const wrapRef = useRef<HTMLDivElement>(null);

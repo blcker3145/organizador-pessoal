@@ -19,7 +19,25 @@ import {
   type GEvent,
   type UiEvent,
 } from "./calendar";
-import { createEvent, deleteEvent, gcalStore, getEvent, listEvents, moveEvent, updateEvent, useGcal } from "./gcal";
+import {
+  applyPending,
+  cachedRange,
+  clearSettled,
+  createEvent,
+  deleteEvent,
+  gcalStore,
+  getEvent,
+  isTempEvent,
+  listEvents,
+  moveEvent,
+  optimistic,
+  prefetchRange,
+  rangeKey,
+  storeRange,
+  updateEvent,
+  useGcal,
+  usePending,
+} from "./gcal";
 import { appStore, insert, patch, remove, useApp } from "./store";
 import type { LocalEvent, RepeatRule } from "./types";
 import { uid } from "./util";
@@ -195,40 +213,79 @@ function localFromDraft(d: EventDraft, existing?: LocalEvent): LocalEvent {
   };
 }
 
-/** Cria ou atualiza. `original` indica edição; `scope` vale para eventos repetidos do Google. */
+/** Como o evento fica na tela enquanto o Google não responde. */
+function previewEvent(base: Partial<GEvent>, body: Record<string, unknown>, calendarId: string, id: string): GEvent {
+  const { conferenceData: _c, recurrence: _r, ...rest } = body;
+  return { ...base, ...(rest as Partial<GEvent>), id, calendarId, status: "confirmed", organizer: base.organizer || { self: true } } as GEvent;
+}
+
+const STILL_SAVING = "Aguarde um instante: este evento ainda está sendo salvo no Google.";
+
+/**
+ * Cria ou atualiza. `original` indica edição; `scope` vale para eventos repetidos do Google.
+ * A tela muda na hora; a promessa termina quando o Google confirma (ou falha e a tela volta).
+ */
 export async function saveDraft(d: EventDraft, original?: UiEvent, scope: EditScope = "instance") {
   const toLocal = d.calendarId === LOCAL_CALENDAR_ID;
   const sendUpdates = d.guests.length && d.sendInvites ? "all" : "none";
+  if (original?.google && isTempEvent(original.google.id)) throw new Error(STILL_SAVING);
 
   // novo evento
   if (!original) {
     if (toLocal) {
-      const ev = localFromDraft(d);
-      insert("events", ev);
+      insert("events", localFromDraft(d));
       return;
     }
-    await createEvent(d.calendarId, googleBody(d, undefined, null), sendUpdates);
+    const body = googleBody(d, undefined, null);
+    const tempId = `tmp-${uid()}`;
+    const view = optimistic([{ calendarId: d.calendarId, id: tempId, event: previewEvent({}, body, d.calendarId, tempId) }]);
+    try {
+      const created = await createEvent(d.calendarId, body, sendUpdates, false);
+      view.done([{ replace: `${d.calendarId}:${tempId}`, event: { ...created, calendarId: created.calendarId || d.calendarId } }]);
+    } catch (e) {
+      view.fail();
+      throw e;
+    }
     return;
   }
 
   // edição de evento local
   if (original.source === "local" && original.local) {
     if (toLocal) {
-      const updated = localFromDraft(d, original.local);
-      patch("events", original.local.id, updated);
+      patch("events", original.local.id, localFromDraft(d, original.local));
       return;
     }
-    // levou para o Google: cria lá e apaga daqui
-    await createEvent(d.calendarId, googleBody(d, undefined, null), sendUpdates);
-    remove("events", original.local.id);
+    // levou para o Google: some daqui na hora e volta se o Google recusar
+    const local = original.local;
+    const body = googleBody(d, undefined, null);
+    const tempId = `tmp-${uid()}`;
+    remove("events", local.id);
+    const view = optimistic([{ calendarId: d.calendarId, id: tempId, event: previewEvent({}, body, d.calendarId, tempId) }]);
+    try {
+      const created = await createEvent(d.calendarId, body, sendUpdates, false);
+      view.done([{ replace: `${d.calendarId}:${tempId}`, event: { ...created, calendarId: created.calendarId || d.calendarId } }]);
+    } catch (e) {
+      view.fail();
+      insert("events", local);
+      throw e;
+    }
     return;
   }
 
   const g = original.google;
   if (!g) return;
   if (toLocal) {
-    insert("events", localFromDraft(d));
-    await deleteEvent(g.calendarId, scope === "all" && g.recurringEventId ? g.recurringEventId : g.id);
+    const local = localFromDraft(d);
+    insert("events", local);
+    const view = optimistic([{ calendarId: g.calendarId, id: g.id, event: null }]);
+    try {
+      await deleteEvent(g.calendarId, scope === "all" && g.recurringEventId ? g.recurringEventId : g.id, undefined, false);
+      view.done();
+    } catch (e) {
+      view.fail();
+      remove("events", local.id);
+      throw e;
+    }
     return;
   }
 
@@ -236,28 +293,49 @@ export async function saveDraft(d: EventDraft, original?: UiEvent, scope: EditSc
   let targetId = scope === "all" && g.recurringEventId ? g.recurringEventId : g.id;
   let body = googleBody(d, g, g.recurringEventId ? scope : null);
 
-  if (scope === "all" && g.recurringEventId) {
-    // mantém as datas da série e aplica só o novo horário e duração
-    const master = await getEvent(g.calendarId, g.recurringEventId);
-    if (master.start && !d.allDay && master.start.dateTime) {
-      const { start, end } = draftTimes(d);
-      const mStart = new Date(master.start.dateTime);
-      const newStart = new Date(mStart.getFullYear(), mStart.getMonth(), mStart.getDate(), start.getHours(), start.getMinutes());
-      const newEnd = new Date(newStart.getTime() + (end.getTime() - start.getTime()));
-      body = { ...body, start: { dateTime: newStart.toISOString(), timeZone: TIME_ZONE }, end: { dateTime: newEnd.toISOString(), timeZone: TIME_ZONE } };
-    } else {
-      delete body.start;
-      delete body.end;
-    }
-    if (d.repeat !== "custom") body.recurrence = toRRule(d.repeat, parseLocal(master.start?.date || ymd(new Date(master.start?.dateTime || Date.now()))), d.repeatUntil || null) || [];
-  }
+  // na série inteira os horários vêm da série: a prévia muda só textos e cor
+  const seriesEdit = scope === "all" && !!g.recurringEventId;
+  const previewBody = seriesEdit ? { summary: body.summary, location: body.location, description: body.description, colorId: body.colorId } : body;
+  const moving = d.calendarId !== calendarId;
+  const preview = previewEvent(g, previewBody, d.calendarId, g.id);
+  const view = optimistic(
+    moving
+      ? [
+          { calendarId: g.calendarId, id: g.id, event: null },
+          { calendarId: d.calendarId, id: g.id, event: preview },
+        ]
+      : [{ calendarId: g.calendarId, id: g.id, event: preview }],
+  );
 
-  if (d.calendarId !== calendarId) {
-    const moved = await moveEvent(calendarId, targetId, d.calendarId);
-    calendarId = d.calendarId;
-    targetId = moved.id;
+  try {
+    if (seriesEdit && g.recurringEventId) {
+      // mantém as datas da série e aplica só o novo horário e duração
+      const master = await getEvent(g.calendarId, g.recurringEventId);
+      if (master.start && !d.allDay && master.start.dateTime) {
+        const { start, end } = draftTimes(d);
+        const mStart = new Date(master.start.dateTime);
+        const newStart = new Date(mStart.getFullYear(), mStart.getMonth(), mStart.getDate(), start.getHours(), start.getMinutes());
+        const newEnd = new Date(newStart.getTime() + (end.getTime() - start.getTime()));
+        body = { ...body, start: { dateTime: newStart.toISOString(), timeZone: TIME_ZONE }, end: { dateTime: newEnd.toISOString(), timeZone: TIME_ZONE } };
+      } else {
+        delete body.start;
+        delete body.end;
+      }
+      if (d.repeat !== "custom") body.recurrence = toRRule(d.repeat, parseLocal(master.start?.date || ymd(new Date(master.start?.dateTime || Date.now()))), d.repeatUntil || null) || [];
+    }
+
+    if (moving) {
+      const moved = await moveEvent(calendarId, targetId, d.calendarId, false);
+      calendarId = d.calendarId;
+      targetId = moved.id;
+    }
+    const saved = await updateEvent(calendarId, targetId, body, sendUpdates, false);
+    // série inteira: a ocorrência aberta não é o evento devolvido; a releitura traz o resto
+    view.done(seriesEdit ? undefined : [{ replace: `${d.calendarId}:${g.id}`, event: { ...saved, calendarId } }]);
+  } catch (e) {
+    view.fail();
+    throw e;
   }
-  await updateEvent(calendarId, targetId, body, sendUpdates);
 }
 
 export async function deleteUiEvent(ev: UiEvent, scope: EditScope = "instance", notify = false) {
@@ -266,8 +344,16 @@ export async function deleteUiEvent(ev: UiEvent, scope: EditScope = "instance", 
     return;
   }
   if (ev.source !== "google" || !ev.google) return;
+  if (isTempEvent(ev.google.id)) throw new Error(STILL_SAVING);
   const target = scope === "all" && ev.google.recurringEventId ? ev.google.recurringEventId : ev.google.id;
-  await deleteEvent(ev.calendarId, target, notify ? "all" : "none");
+  const view = optimistic([{ calendarId: ev.calendarId, id: ev.google.id, event: null }]);
+  try {
+    await deleteEvent(ev.calendarId, target, notify ? "all" : "none", false);
+    view.done();
+  } catch (e) {
+    view.fail();
+    throw e;
+  }
 }
 
 /** Arrastar e soltar: muda início e fim mantendo o resto. */
@@ -282,20 +368,29 @@ export async function rescheduleUiEvent(ev: UiEvent, start: Date, end: Date) {
     return;
   }
   if (ev.source === "google" && ev.google) {
+    if (isTempEvent(ev.google.id)) throw new Error(STILL_SAVING);
     const times = ev.allDay
       ? { start: { date: ymd(start) }, end: { date: ymd(end) } }
       : { start: { dateTime: start.toISOString(), timeZone: TIME_ZONE }, end: { dateTime: end.toISOString(), timeZone: TIME_ZONE } };
     // convidados recebem o novo horário, como no Google Agenda
     const hasGuests = (ev.google.attendees || []).some((x) => !x.self);
-    await updateEvent(ev.calendarId, ev.google.id, times, hasGuests ? "all" : "none");
+    const view = optimistic([{ calendarId: ev.calendarId, id: ev.google.id, event: { ...ev.google, ...times } }]);
+    try {
+      const saved = await updateEvent(ev.calendarId, ev.google.id, times, hasGuests ? "all" : "none", false);
+      view.done([{ replace: `${ev.calendarId}:${ev.google.id}`, event: { ...saved, calendarId: ev.calendarId } }]);
+    } catch (e) {
+      view.fail();
+      throw e;
+    }
   }
 }
 
 /* ---------------- Carregamento por período ---------------- */
 
-export function useCalendarEvents(from: Date, to: Date, query = "") {
+export function useCalendarEvents(from: Date, to: Date, query = "", around: { from: Date; to: Date }[] = []) {
   const state = useApp();
   const gcal = useGcal();
+  const pending = usePending();
   const [google, setGoogle] = useState<GEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -306,21 +401,35 @@ export function useCalendarEvents(from: Date, to: Date, query = "") {
   const fromKey = from.getTime();
   const toKey = to.getTime();
   const visibleKey = visibleGoogle.join("|");
+  const aroundKey = around.map((r) => `${r.from.getTime()}-${r.to.getTime()}`).join(",");
+  const aroundRef = useRef(around);
+  aroundRef.current = around;
 
   useEffect(() => {
     if (!gcal.connected || !visibleGoogle.length) {
       setGoogle([]);
+      setLoading(false);
       return;
     }
     const id = ++reqId.current;
-    setLoading(true);
+    const q = query.trim();
+    const key = rangeKey(visibleGoogle, fromKey, toKey, q);
+    // o que já foi lido aparece na hora; a leitura nova só atualiza por cima
+    const cached = cachedRange(key);
+    if (cached) setGoogle(cached);
+    setLoading(!cached);
     const timer = window.setTimeout(
       () => {
-        listEvents(visibleGoogle, new Date(fromKey), new Date(toKey), query.trim() || undefined)
+        const startedAt = Date.now();
+        listEvents(visibleGoogle, new Date(fromKey), new Date(toKey), q || undefined)
           .then((res) => {
+            storeRange(key, fromKey, toKey, res.items);
+            clearSettled(startedAt);
             if (id !== reqId.current) return;
             setGoogle(res.items);
             setError(res.errors.length ? `Algumas agendas não carregaram: ${res.errors.map((e) => e.message).join("; ")}` : "");
+            // períodos vizinhos em segundo plano: avançar ou voltar fica instantâneo
+            if (!q) aroundRef.current.forEach((r) => prefetchRange(visibleGoogle, r.from, r.to));
           })
           .catch((e) => {
             if (id !== reqId.current) return;
@@ -331,7 +440,7 @@ export function useCalendarEvents(from: Date, to: Date, query = "") {
       query ? 350 : 0,
     );
     return () => window.clearTimeout(timer);
-  }, [gcal.connected, visibleKey, fromKey, toKey, gcal.version, query]);
+  }, [gcal.connected, visibleKey, fromKey, toKey, gcal.version, query, aroundKey]);
 
   const events = useMemo(() => {
     const f = new Date(fromKey);
@@ -342,12 +451,12 @@ export function useCalendarEvents(from: Date, to: Date, query = "") {
     if (!hidden.includes(LOCAL_CALENDAR_ID)) list.push(...expandLocal(state.events, f, t).filter(matches));
     const app = appItemsAsEvents(state, f, t).filter((e) => !hidden.includes(e.calendarId) && matches(e));
     list.push(...app);
-    for (const g of google) {
+    for (const g of applyPending(google, pending)) {
       const ui = googleToUi(g, gcal.calendars);
-      if (ui && !hidden.includes(ui.calendarId)) list.push(ui);
+      if (ui && !hidden.includes(ui.calendarId) && ui.end > f && ui.start < t && matches(ui)) list.push(ui);
     }
     return list.sort((a, b) => a.start.getTime() - b.start.getTime() || Number(b.allDay) - Number(a.allDay));
-  }, [state, google, gcal.calendars, hidden, fromKey, toKey, query]);
+  }, [state, google, pending, gcal.calendars, hidden, fromKey, toKey, query]);
 
   return { events, loading, error };
 }

@@ -5,6 +5,8 @@ export interface Store<T> {
   set: (next: T | ((prev: T) => T)) => void;
   subscribe: (fn: () => void) => () => void;
   use: () => T;
+  /** Lê só um pedaço: a tela só redesenha quando esse pedaço muda. */
+  useSelect: <S>(selector: (state: T) => S) => S;
 }
 
 export function createStore<T>(initial: T): Store<T> {
@@ -22,5 +24,9 @@ export function createStore<T>(initial: T): Store<T> {
     return () => listeners.delete(fn);
   };
   const use = () => useSyncExternalStore(subscribe, get, get);
-  return { get, set, subscribe, use };
+  const useSelect = <S,>(selector: (state: T) => S) => {
+    const read = () => selector(state);
+    return useSyncExternalStore(subscribe, read, read);
+  };
+  return { get, set, subscribe, use, useSelect };
 }

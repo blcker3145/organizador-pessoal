@@ -6,13 +6,13 @@
 import { useEffect, useRef, useState } from "react";
 import { embedUrl, LOFI_STREAMS, registerEmbed } from "../lib/ambient";
 import { useTimer } from "../lib/pomodoro";
-import { useApp } from "../lib/store";
+import { useAppSelect } from "../lib/store";
 
 export const PLAYER_SLOT = "pomo-player-slot";
 
 export function PomodoroPlayer() {
   const t = useTimer();
-  const prefs = useApp().pomodoroPrefs;
+  const prefs = useAppSelect((s) => s.pomodoroPrefs);
   const [lofiIndex, setLofiIndex] = useState(0);
   const embed = t.mode === "focus" && t.status !== "idle" ? embedUrl(prefs.sound, prefs.musicUrl, lofiIndex) : null;
   const boxRef = useRef<HTMLDivElement>(null);

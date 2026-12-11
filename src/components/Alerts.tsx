@@ -9,7 +9,7 @@ import { popIn, popOut } from "../lib/anim";
 import { prefersReducedMotion } from "../lib/motion";
 import { ALERT_KIND_LABEL, checkDesktopAlerts, completeAlert, enableDesktopAlerts, markAlertsRead, setAlertSettings, useAlerts, type Alert, type AlertLevel } from "../lib/alerts";
 import { shortDate } from "../lib/dates";
-import { useApp } from "../lib/store";
+import { useAppSelect } from "../lib/store";
 import { navigate, ui, useUI } from "../lib/ui";
 import { cx } from "../lib/util";
 import { Switch } from "./common";
@@ -66,7 +66,7 @@ export function AlertsPanel() {
 
 function PanelInner() {
   const { list, isRead } = useAlerts();
-  const settings = useApp().alerts;
+  const settings = useAppSelect((s) => s.alerts);
   // o que estava por ler quando o painel abriu continua destacado enquanto ele fica aberto
   const [newIds] = useState(() => new Set(list.filter((a) => !isRead(a)).map((a) => a.id)));
 

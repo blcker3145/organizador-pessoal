@@ -56,6 +56,7 @@ function fixImportedLinks(s: AppState): AppState {
 // O estado começa vazio; a sessão (sync.ts) carrega os dados da conta ao entrar.
 export const appStore = createStore<AppState>(emptyState());
 export const useApp = appStore.use;
+export const useAppSelect = appStore.useSelect;
 
 type Collection = "tasks" | "projects" | "notes" | "videos" | "creatives" | "events" | "scriptTemplates" | "habits" | "routines" | "categories" | "transactions" | "bills" | "goals";
 type ItemOf<K extends Collection> = AppState[K][number];

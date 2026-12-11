@@ -1,39 +1,80 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type ComponentType } from "react";
 import { revealPage } from "./lib/anim";
 import { AssistantDrawer } from "./components/Assistant";
 import { AuthScreen, ErrorScreen, LoadingScreen, NewPasswordScreen, OnboardingScreen, SetupMissingScreen } from "./components/Auth";
 import { supabaseConfigured } from "./lib/supabase";
-import { startAuth, useSession } from "./lib/sync";
+import { startAuth, useSessionSelect } from "./lib/sync";
 import { CommandPalette, ConfirmDialog, Toasts, WeeklyReview } from "./components/Overlays";
 import { QuickCaptureModal } from "./components/QuickCapture";
 import { MobileNav, Sidebar } from "./components/Sidebar";
 import { TaskDrawer } from "./components/TaskDrawer";
-import { useApp } from "./lib/store";
+import { useAppSelect } from "./lib/store";
 import { ui, uiStore, useRoute } from "./lib/ui";
-import { CalendarPage } from "./pages/Calendar";
-import { PomodoroPage } from "./pages/Pomodoro";
 import { AlertsPanel } from "./components/Alerts";
 import { FeedbackButton } from "./components/Feedback";
 import { checkDesktopAlerts } from "./lib/alerts";
 import { resumeTimer } from "./lib/pomodoro";
 import { PomodoroMini } from "./components/PomodoroMini";
 import { PomodoroPlayer } from "./components/PomodoroPlayer";
-import { CreativePage } from "./pages/CreativePage";
-import { CreativesPage } from "./pages/Creatives";
-import { SharedBoardPage } from "./pages/SharedBoard";
-import { FinancePage } from "./pages/Finance";
-import { HabitsPage } from "./pages/Habits";
-import { MorePage } from "./pages/More";
-import { NotesPage } from "./pages/Notes";
-import { RoutinePage } from "./pages/Routine";
-import { SettingsPage } from "./pages/Settings";
-import { TasksPage } from "./pages/Tasks";
 import { TodayPage } from "./pages/Today";
-import { VideoPage } from "./pages/VideoPage";
-import { VideosPage } from "./pages/Videos";
+
+/*
+ * Cada página vem num arquivo próprio: o app abre baixando só o essencial.
+ * Logo depois de abrir, as outras páginas são baixadas em segundo plano,
+ * então trocar de página continua instantâneo.
+ */
+const pageLoaders = {
+  CalendarPage: () => import("./pages/Calendar").then((m) => ({ default: m.CalendarPage })),
+  PomodoroPage: () => import("./pages/Pomodoro").then((m) => ({ default: m.PomodoroPage })),
+  CreativePage: () => import("./pages/CreativePage").then((m) => ({ default: m.CreativePage })),
+  CreativesPage: () => import("./pages/Creatives").then((m) => ({ default: m.CreativesPage })),
+  SharedBoardPage: () => import("./pages/SharedBoard").then((m) => ({ default: m.SharedBoardPage })),
+  FinancePage: () => import("./pages/Finance").then((m) => ({ default: m.FinancePage })),
+  HabitsPage: () => import("./pages/Habits").then((m) => ({ default: m.HabitsPage })),
+  MorePage: () => import("./pages/More").then((m) => ({ default: m.MorePage })),
+  NotesPage: () => import("./pages/Notes").then((m) => ({ default: m.NotesPage })),
+  RoutinePage: () => import("./pages/Routine").then((m) => ({ default: m.RoutinePage })),
+  SettingsPage: () => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })),
+  TasksPage: () => import("./pages/Tasks").then((m) => ({ default: m.TasksPage })),
+  VideoPage: () => import("./pages/VideoPage").then((m) => ({ default: m.VideoPage })),
+  VideosPage: () => import("./pages/Videos").then((m) => ({ default: m.VideosPage })),
+};
+
+// depois de publicar uma versão nova, os arquivos antigos somem: recarrega uma vez para pegar os novos
+const RELOAD_FLAG = "organizador.chunk-reload";
+function lazyPage<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+  return lazy(() =>
+    load().catch((e) => {
+      if (!sessionStorage.getItem(RELOAD_FLAG)) {
+        sessionStorage.setItem(RELOAD_FLAG, "1");
+        window.location.reload();
+      }
+      throw e;
+    }),
+  );
+}
+
+export function preloadPages() {
+  Object.values(pageLoaders).forEach((load) => load().catch(() => undefined));
+}
+
+const CalendarPage = lazyPage(pageLoaders.CalendarPage);
+const PomodoroPage = lazyPage(pageLoaders.PomodoroPage);
+const CreativePage = lazyPage(pageLoaders.CreativePage);
+const CreativesPage = lazyPage(pageLoaders.CreativesPage);
+const SharedBoardPage = lazyPage(pageLoaders.SharedBoardPage);
+const FinancePage = lazyPage(pageLoaders.FinancePage);
+const HabitsPage = lazyPage(pageLoaders.HabitsPage);
+const MorePage = lazyPage(pageLoaders.MorePage);
+const NotesPage = lazyPage(pageLoaders.NotesPage);
+const RoutinePage = lazyPage(pageLoaders.RoutinePage);
+const SettingsPage = lazyPage(pageLoaders.SettingsPage);
+const TasksPage = lazyPage(pageLoaders.TasksPage);
+const VideoPage = lazyPage(pageLoaders.VideoPage);
+const VideosPage = lazyPage(pageLoaders.VideosPage);
 
 function useTheme() {
-  const theme = useApp().settings.theme;
+  const theme = useAppSelect((s) => s.settings.theme);
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -110,7 +151,7 @@ function Router() {
 startAuth();
 
 export function App() {
-  const { phase } = useSession();
+  const phase = useSessionSelect((s) => s.phase);
   const { parts } = useRoute();
   useTheme();
   let screen: React.ReactNode;
@@ -118,7 +159,9 @@ export function App() {
   if (parts[0] === "compartilhado" && parts[1]) {
     return (
       <>
-        <SharedBoardPage token={parts[1]} />
+        <Suspense fallback={<LoadingScreen />}>
+          <SharedBoardPage token={parts[1]} />
+        </Suspense>
         <Toasts />
       </>
     );
@@ -151,6 +194,13 @@ function Workspace() {
   useLayoutEffect(() => revealPage(mainRef.current), [path]);
   // o cronômetro volta de onde parou, agora que as preferências já chegaram
   useEffect(() => resumeTimer(), []);
+  // as outras páginas chegam em segundo plano, quando o navegador estiver livre
+  useEffect(() => {
+    sessionStorage.removeItem(RELOAD_FLAG);
+    const idle = (window as unknown as { requestIdleCallback?: (fn: () => void) => number }).requestIdleCallback;
+    if (idle) idle(preloadPages);
+    else window.setTimeout(preloadPages, 1500);
+  }, []);
   // avisos de prazo no computador, de minuto em minuto
   useEffect(() => {
     checkDesktopAlerts();
@@ -161,7 +211,9 @@ function Workspace() {
     <div className="app">
       <Sidebar />
       <main className="main" ref={mainRef}>
-        <Router />
+        <Suspense fallback={<div className="page" />}>
+          <Router />
+        </Suspense>
       </main>
       <MobileNav />
       <FeedbackButton />

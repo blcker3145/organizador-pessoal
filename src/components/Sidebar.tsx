@@ -19,10 +19,10 @@ import {
   Sun,
   Wallet,
 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { useGlide } from "../lib/anim";
-import { useApp } from "../lib/store";
-import { useSession } from "../lib/sync";
+import { useAppSelect } from "../lib/store";
+import { useSessionSelect } from "../lib/sync";
 import { AccountBox } from "./Auth";
 import { navigate, ui, useRoute } from "../lib/ui";
 import { cx } from "../lib/util";
@@ -46,26 +46,34 @@ function isActive(current: string, path: string) {
 
 export function Sidebar() {
   const { path } = useRoute();
-  const state = useApp();
-  const { user } = useSession();
+  const user = useSessionSelect((s) => s.user);
+  const profileName = useAppSelect((s) => s.profile.name);
+  // só o que a barra mostra: digitar numa nota não redesenha a barra inteira
+  const favKey = useAppSelect((s) =>
+    JSON.stringify(
+      s.favorites.map((f) => {
+        const list = f.kind === "note" ? s.notes : f.kind === "creative" ? s.creatives : s.videos;
+        const item = (list as { id: string; title: string }[]).find((x) => x.id === f.id);
+        return item ? [f.kind, item.id, item.title] : null;
+      }),
+    ),
+  );
   // nome do perfil, depois o nome do cadastro, depois o começo do e-mail
   const metaName = (user?.user_metadata?.name as string | undefined)?.trim();
   const emailName = user?.email?.split("@")[0] || "";
-  const displayName = state.profile.name.trim() || metaName || emailName || "Meu espaço";
-  const favorites = state.favorites
-    .map((f) => {
-      if (f.kind === "note") {
-        const n = state.notes.find((x) => x.id === f.id);
-        return n && { key: `n${n.id}`, label: n.title || "Sem título", path: `/ideias/${n.id}`, icon: <FileText size={15} /> };
-      }
-      if (f.kind === "creative") {
-        const c = state.creatives.find((x) => x.id === f.id);
-        return c && { key: `c${c.id}`, label: c.title || "Sem título", path: `/criativos/${c.id}`, icon: <Palette size={15} /> };
-      }
-      const v = state.videos.find((x) => x.id === f.id);
-      return v && { key: `v${v.id}`, label: v.title || "Sem título", path: `/videos/${v.id}`, icon: <Clapperboard size={15} /> };
-    })
-    .filter(Boolean) as { key: string; label: string; path: string; icon: ReactNode }[];
+  const displayName = profileName.trim() || metaName || emailName || "Meu espaço";
+  const favorites = useMemo(
+    () =>
+      (JSON.parse(favKey) as ([string, string, string] | null)[])
+        .filter((f): f is [string, string, string] => !!f)
+        .map(([kind, id, title]) => {
+          const label = title || "Sem título";
+          if (kind === "note") return { key: `n${id}`, label, path: `/ideias/${id}`, icon: <FileText size={15} /> };
+          if (kind === "creative") return { key: `c${id}`, label, path: `/criativos/${id}`, icon: <Palette size={15} /> };
+          return { key: `v${id}`, label, path: `/videos/${id}`, icon: <Clapperboard size={15} /> };
+        }),
+    [favKey],
+  );
 
   const navRef = useRef<HTMLElement>(null);
   // o destaque do item ativo desliza de um módulo para o outro

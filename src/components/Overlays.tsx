@@ -255,8 +255,12 @@ export function Toasts() {
 
 export function WeeklyReview() {
   const { reviewOpen } = useUI();
-  const state = useApp();
   if (!reviewOpen) return null;
+  return <WeeklyReviewInner />;
+}
+
+function WeeklyReviewInner() {
+  const state = useApp();
   const d0 = today();
   const ws = startOfWeek(d0);
   const days = Array.from({ length: 7 }, (_, i) => addDays(ws, i)).filter((d) => d <= d0);

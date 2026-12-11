@@ -22,6 +22,7 @@ import {
   setTaskStatus,
   toggleFocus,
   useApp,
+  useAppSelect,
 } from "../lib/store";
 import type { Priority, Repeat as RepeatT, Task, TaskStatus } from "../lib/types";
 import { navigate, ui, useUI } from "../lib/ui";
@@ -31,8 +32,7 @@ import { AutoTextarea, Checkbox, STATUS_LABEL, TagInput, useEscape } from "./com
 
 export function TaskDrawer() {
   const { taskId } = useUI();
-  const state = useApp();
-  const task = state.tasks.find((t) => t.id === taskId);
+  const task = useAppSelect((s) => (taskId ? s.tasks.find((t) => t.id === taskId) : undefined));
   useEscape(ui.closeTask, !!task);
   if (!taskId || !task) return null;
   return (

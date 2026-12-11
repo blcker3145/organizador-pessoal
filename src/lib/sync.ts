@@ -24,6 +24,7 @@ interface SessionState {
 
 export const sessionStore = createStore<SessionState>({ phase: "loading", user: null, saveStatus: "saved", error: "", legacyAvailable: false });
 export const useSession = sessionStore.use;
+export const useSessionSelect = sessionStore.useSelect;
 const setSession = (p: Partial<SessionState>) => sessionStore.set((s) => ({ ...s, ...p }));
 
 /** Dados salvos no navegador antes de existir login. */
@@ -82,7 +83,8 @@ function applyState(state: AppState) {
 appStore.subscribe(() => {
   if (!hydrated || applyingRemote) return;
   dirty = true;
-  setSession({ saveStatus: "saving" });
+  // avisa "salvando" uma vez só: a cada letra digitada isso redesenhava as telas que mostram o status
+  if (sessionStore.get().saveStatus !== "saving") setSession({ saveStatus: "saving" });
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(flush, 900);
 });

@@ -89,7 +89,9 @@ export function CalendarPage() {
   const view = prefs.view;
   const searching = query.trim().length > 0;
   const range = useMemo(() => rangeFor(view, anchor, searching), [view, anchor.getTime(), searching]);
-  const { events, loading, error } = useCalendarEvents(range.from, range.to, query);
+  // períodos vizinhos já ficam lidos: as setas trocam de semana ou mês sem esperar
+  const around = useMemo(() => (searching ? [] : [shift(view, anchor, 1), shift(view, anchor, -1)].map((a) => rangeFor(view, a, false))), [view, range.from.getTime(), searching]);
+  const { events, loading, error } = useCalendarEvents(range.from, range.to, query, around);
 
   const setPrefs = (p: Partial<CalendarPrefs>) => setState((s) => ({ ...s, calendarPrefs: { ...s.calendarPrefs, ...p } }));
   const setView = (v: View) => setPrefs({ view: v });
@@ -182,9 +184,23 @@ export function CalendarPage() {
       if (!chosen) return;
       scope = chosen;
     }
-    await saveDraft(draft, original, scope);
+    const pending = saveDraft(draft, original, scope);
+    const toGoogle = draft.calendarId !== LOCAL_CALENDAR_ID || original?.source === "google";
+    if (!toGoogle) {
+      await pending;
+      setEditor(null);
+      ui.toast(original ? "Evento atualizado" : "Evento criado no Organizador");
+      return;
+    }
+    // o evento já aparece na agenda; o Google confirma em segundo plano
     setEditor(null);
-    ui.toast(original ? "Evento atualizado" : draft.calendarId === LOCAL_CALENDAR_ID ? "Evento criado no Organizador" : "Evento criado no Google Agenda");
+    pending
+      .then(() => ui.toast(original ? "Evento atualizado" : "Evento criado no Google Agenda"))
+      .catch((e) => {
+        ui.toast(e instanceof Error ? e.message : "Não foi possível salvar o evento.");
+        // devolve o que foi digitado para não perder nada
+        setEditor({ draft, original });
+      });
   };
 
   const removeEvent = async (ev: UiEvent) => {
@@ -204,10 +220,11 @@ export function CalendarPage() {
       });
       if (!ok) return;
     }
+    // some da tela na hora; volta se o Google recusar
+    setSelected(null);
+    setEditor(null);
     try {
       await deleteUiEvent(ev, scope, true);
-      setSelected(null);
-      setEditor(null);
       ui.toast("Evento excluído");
     } catch (e) {
       ui.toast(e instanceof Error ? e.message : "Não foi possível excluir o evento.");
